@@ -2,7 +2,7 @@
   "use strict";
 
   const ERP = globalThis.FishingERP = globalThis.FishingERP || {};
-  const VERSION = 1;
+  const VERSION = 2;
   const MAX_AMOUNT = 100_000_000_00;
   const MAX_GRAMS = 1_000_000_000;
   const policy = Object.freeze({ commissionBasisPoints: 600, timeZone: "Africa/Cairo" });
@@ -11,14 +11,15 @@
     collection: ["REC", "تحصيل"], payment: ["PAY", "دفع مورد"], "owner-payment": ["SET", "تسوية عمولة"],
     advance: ["ALC", "تخصيص مقدم"], offset: ["OFF", "مقاصة"], expense: ["EXP", "مصروف"],
     "expense-payment": ["EPY", "سداد مصروف"], waste: ["WST", "هالك / فرق وزن"],
-    "owner-return": ["RTN", "رد عهدة"], deposit: ["DEP", "إيداع رأس مال"],
-    withdrawal: ["WDR", "مسحوب شخصي"], close: ["CLS", "تسوية الإقفال"],
+    "owner-return": ["RTN", "رد عهدة"], deposit: ["DEP", "إيداع نقدي"],
+    withdrawal: ["WDR", "سحب نقدي"], close: ["CLS", "تسوية إقفال الدرج"],
   });
   const accounts = new Set([
-    "cash", "inventory", "ar", "ap", "ownerPayable", "customerAdvance", "supplierAdvance",
+    "cash", "outsideDrawer", "inventory", "ar", "ap", "ownerPayable", "customerAdvance", "supplierAdvance",
     "sales", "cogs", "commission", "expense", "expensePayable", "stockLoss", "equity", "variance",
   ]);
   const traderAccounts = new Set(["ar", "ap", "ownerPayable", "customerAdvance", "supplierAdvance"]);
+  const drawerTypes = new Set(["deposit", "withdrawal", "close"]);
 
   function requireRule(test, message) {
     if (!test) throw new Error(message);
@@ -72,7 +73,7 @@
     return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === date;
   }
 
-  function create(products) {
+  function create(products = []) {
     return { version: VERSION, traders: [], products, days: [], entries: [] };
   }
 
@@ -87,8 +88,8 @@
 
   function openDay(state, data) {
     const last = currentDay(state);
-    requireRule(!last || last.closing, "يجب إقفال اليوم المفتوح قبل فتح يوم جديد.");
-    requireRule(validDate(data.date) && (!last || data.date > last.date), "اختر تاريخًا بعد آخر يوم عمل.");
+    requireRule(!last || last.closing, "يجب إقفال الدرج قبل فتح يوم جديد.");
+    requireRule(validDate(data.date) && (!last || data.date > last.date), "اختر تاريخًا بعد آخر يوم للدرج.");
     const day = {
       id: `day-${data.date}`, date: data.date,
       opening: last ? last.closing.counted : money(data.opening || "0"),
@@ -116,18 +117,31 @@
     return record;
   }
 
+  function addProduct(state, data) {
+    const name = text(data.name).replace(/\s+/g, " ").normalize("NFC");
+    requireRule(name.length >= 2 && name.length <= 80, "أدخل اسم التصنيف من حرفين إلى ٨٠ حرفًا.");
+    requireRule(!state.products.some((item) => item.name.normalize("NFC").toLowerCase() === name.toLowerCase()),
+      "يوجد تصنيف بهذا الاسم بالفعل.");
+    let number = state.products.length + 1;
+    while (product(state, `product-${number}`)) number++;
+    const record = { id: `product-${number}`, name };
+    state.products.push(record);
+    return record;
+  }
+
   function line(account, amount, traderId, batchId) {
     return { account, amount, ...(traderId ? { traderId } : {}), ...(batchId ? { batchId } : {}) };
   }
 
   function posted(state, type, data = {}, journal = [], stock = [], traderId = null, note = "") {
-    const day = currentDay(state);
-    requireRule(day && !day.closing, "افتح يوم عمل لتسجيل العملية.");
+    const isDrawer = drawerTypes.has(type);
+    const day = isDrawer ? currentDay(state) : null;
+    requireRule(!isDrawer || (day && !day.closing), "افتح الدرج لتسجيل الحركة.");
     requireRule(sum(journal, (item) => item.amount) === 0, "العملية غير متوازنة.");
     const seq = state.entries.length + 1;
     const record = {
       id: `op-${seq}`, ref: `${types[type][0]}-${String(seq).padStart(3, "0")}`,
-      type, date: day.date, dayId: day.id, at: new Date().toISOString(),
+      type, date: day?.date ?? cairoDate(), dayId: day?.id ?? null, at: new Date().toISOString(),
       traderId, note: text(note).slice(0, 400), data,
       journal: journal.filter((item) => item.amount !== 0), stock,
     };
@@ -211,7 +225,6 @@
     requireRule(["cash", "credit", "partial"].includes(input.mode), "اختر نوع السداد.");
     const paid = input.mode === "cash" ? total : input.mode === "partial" ? money(input.paid) : 0;
     requireRule(input.mode !== "partial" || (paid > 0 && paid < total), "السداد الجزئي يجب أن يكون أكبر من صفر وأقل من الإجمالي.");
-    if (isPurchase) requireCash(state, paid);
     const party = input.traderId;
     const data = { ownership, batchId, items, total, mode: input.mode };
     let journal;
@@ -275,11 +288,10 @@
     const receipt = type === "collection";
     requireRule(receipt || type === "payment", "نوع الدفعة غير صالح.");
     requireRule(trader(state, party) && Number.isSafeInteger(amount) && amount > 0, "اختر تاجرًا وأدخل مبلغًا أكبر من صفر.");
-    if (!receipt) requireCash(state, amount);
     const allocated = validAllocations(state, allocations, receipt ? "sale" : "purchase", party, amount);
     const sign = receipt ? 1 : -1;
     return posted(state, type, { amount, allocations }, [
-      line("cash", amount * sign), line(receipt ? "ar" : "ap", -allocated * sign, party),
+      line("outsideDrawer", amount * sign), line(receipt ? "ar" : "ap", -allocated * sign, party),
       line(receipt ? "customerAdvance" : "supplierAdvance", -(amount - allocated) * sign, party),
     ], [], party, note);
   }
@@ -350,9 +362,8 @@
     const source = batch(state, input.batchId);
     const amount = money(input.amount);
     requireRule(source && amount > 0 && amount <= batchSummary(state, source).due, "المبلغ يجب أن يكون في حدود مستحقات هذه العهدة.");
-    requireCash(state, amount);
     return posted(state, "owner-payment", { amount, batchId: source.id }, [
-      line("cash", -amount), line("ownerPayable", amount, source.traderId, source.id),
+      line("outsideDrawer", -amount), line("ownerPayable", amount, source.traderId, source.id),
     ], [], source.traderId, input.note);
   }
 
@@ -364,7 +375,6 @@
     requireRule(expenseCategories.includes(input.category) && amount > 0 &&
       (paid || input.mode === "credit"), "حدد فئة المصروف ومبلغه وحالة الدفع.");
     requireRule(text(input.description).length >= 2, "أدخل وصفًا للمصروف.");
-    if (paid) requireCash(state, amount);
     const record = posted(state, "expense", {
       total: amount, category: input.category, beneficiary: text(input.beneficiary).slice(0, 100),
       description: text(input.description).slice(0, 160),
@@ -378,10 +388,9 @@
     const amount = money(input.amount);
     requireRule(source?.type === "expense" && amount > 0 && amount <= outstanding(state, source),
       "المبلغ يجب أن يكون في حدود الرصيد المستحق للمصروف.");
-    requireCash(state, amount);
     return posted(state, "expense-payment", {
       amount, allocations: [{ targetId: source.id, amount }],
-    }, [line("cash", -amount), line("expensePayable", amount)], [], null, input.note);
+    }, [line("outsideDrawer", -amount), line("expensePayable", amount)], [], null, input.note);
   }
 
   function adjustStock(state, input) {
@@ -407,10 +416,12 @@
   }
 
   function requireCash(state, amount) {
-    requireRule(!amount || amount <= cashBalance(state), "رصيد الخزنة لا يكفي لهذه الحركة.");
+    requireRule(amount <= cashBalance(state), "رصيد الدرج لا يكفي لهذه الحركة.");
   }
 
   function treasury(state, input) {
+    const day = currentDay(state);
+    requireRule(day && !day.closing, "افتح الدرج لتسجيل الحركة.");
     const amount = money(input.amount);
     requireRule(amount > 0 && ["deposit", "withdrawal"].includes(input.type), "اختر الحركة وأدخل مبلغًا أكبر من صفر.");
     requireRule(text(input.note).length >= 2, "أدخل سبب الحركة.");
@@ -421,12 +432,12 @@
 
   function closeDay(state, input) {
     const day = currentDay(state);
-    requireRule(day && !day.closing, "اليوم غير مفتوح.");
+    requireRule(day && !day.closing, "الدرج غير مفتوح.");
     const counted = money(input.counted);
     const expected = cashBalance(state, day);
     const variance = counted - expected;
     const reason = text(input.reason).slice(0, 400);
-    requireRule(!variance || reason.length >= 2, "أدخل سبب فرق الخزنة قبل اعتماد الإقفال.");
+    requireRule(!variance || reason.length >= 2, "أدخل سبب فرق الدرج قبل اعتماد الإقفال.");
     const adjustment = variance ? posted(state, "close", { amount: Math.abs(variance) },
       [line("cash", variance), line("variance", -variance)], [], null, reason) : null;
     day.closing = { counted, expected, variance, reason, adjustmentId: adjustment?.id ?? null, at: new Date().toISOString() };
@@ -475,8 +486,8 @@
   }
 
   ERP.accounting = {
-    VERSION, policy, types, accounts, traderAccounts, expenseCategories, create, cairoDate, shiftDate, validDate,
-    money, weight, rate, amountFor, sum, currentDay, trader, product, entry, batch, openDay, saveTrader, lots,
+    VERSION, policy, types, accounts, traderAccounts, drawerTypes, expenseCategories, create, cairoDate, shiftDate, validDate,
+    money, weight, rate, amountFor, sum, currentDay, trader, product, entry, batch, openDay, saveTrader, addProduct, lots,
     invoices, invoiceTotals, outstanding, purchase: (state, data) => registerTrade(state, data, "purchase"),
     sale: (state, data) => registerTrade(state, data, "sale"), receiveConsignment, payment, advanceRemaining,
     allocateAdvance, offset, batchSummary, payOwner, expense, settleExpense, adjustStock, cashEffect, cashBalance,

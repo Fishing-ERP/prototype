@@ -8,8 +8,8 @@
   const placeholder = (label, choices, selected = "") => options([["", label], ...choices], selected);
   const traderOptions = (state, selected) =>
     placeholder("اختر تاجرًا", state.traders.map((item) => [item.id, item.name]), selected);
-  const productOptions = (state) =>
-    placeholder("اختر الصنف", state.products.map((item) => [item.id, item.name]));
+  const productOptions = (state, selected) =>
+    placeholder("اختر التصنيف", state.products.map((item) => [item.id, item.name]), selected);
   const lotLabel = (state, item) => `${A.product(state, item.productId).name} · ${weightInput(item.grams)} كجم · ${A.entry(state, item.sourceId).ref}`;
   const lotOptions = (state, lotList, selected = "") =>
     placeholder("اختر دفعة متاحة", lotList.map((item) => [item.id, lotLabel(state, item)]), selected);
@@ -61,6 +61,15 @@
       }, { submit: "حفظ التاجر" });
   }
 
+  function productForm() {
+    return command("إضافة تصنيف", "يظهر التصنيف في الشراء واستلام العهدة، وفي البيع بعد إضافة رصيد له.",
+      field("اسم التصنيف", input("name", { required: true, limit: 80, placeholder: "مثال: بلطي كبير" })),
+      (next, form) => {
+        A.addProduct(next, decode(form));
+        return { href: "#products", message: "تمت إضافة التصنيف." };
+      }, { submit: "حفظ التصنيف" });
+  }
+
   function invoiceForm(state, type, batchId) {
     const isSale = type === "sale";
     const isIntake = type === "consignment";
@@ -69,11 +78,12 @@
     const payOptions = [["cash", "نقدي بالكامل"], ["credit", "آجل بالكامل"], ["partial", "سداد جزئي"]];
     const title = isIntake ? "استلام عهدة عمولة" : isSale ? "فاتورة بيع جديدة" : "فاتورة شراء جديدة";
     const lead = isIntake ? "تُسجّل الكمية في مخزون العهدة، وتُحسب العمولة عند بيعها." :
-      isSale ? "اختر الدفعة المتاحة وطريقة التحصيل." : "تُضاف الكميات إلى المخزون المملوك، ويُسجّل المدفوع الفعلي في الخزنة.";
+      isSale ? "اختر الدفعات المتاحة وطريقة التحصيل." : "تُضاف الكميات إلى المخزون المملوك، ويُسجّل السداد في حساب التاجر.";
+    let categoryState = state;
     function lineMarkup(mode) {
       const eligible = catalog.filter((item) => item.ownership === mode && (!source || item.batchId === source.id));
       const choice = isSale ? field("دفعة البضاعة", select("lotId", lotOptions(state, eligible), "required"), "line-product") :
-        field("الصنف", select("productId", productOptions(state), "required"), "line-product");
+        field("التصنيف", select("productId", productOptions(categoryState), "required"), "line-product");
       return `<div data-line class="invoice-line${isIntake ? " intake-line" : ""}">${choice}
         ${field("الوزن (كجم)", amount("quantity", { placeholder: "0.000" }))}
         ${isIntake ? "" : field("السعر / كجم", amount("unitPrice")) + field("الخصم", amount("discount", { required: false }))}
@@ -86,15 +96,20 @@
         source ? "consigned" : "owned"), source ? "disabled" : "")) : ""}
       ${isIntake ? field("نسبة العمولة %", amount("rate", { required: false }) + '<small data-rate-hint></small>') : ""}
       </div>${source ? `<div class="inline-note">${icon("percent", 17)} عهدة ${U.ref(source)} · ${U.name(state, source.traderId)}</div>` : ""}
-      <div class="line-heading"><h3>الأصناف</h3>${button("إضافة صنف", { command: "add-line", glyph: "plus", kind: "text" })}</div>
+      <div class="line-heading"><h3>${isIntake ? "تصنيفات العهدة" : "تصنيفات الفاتورة"}</h3>${button("إضافة سطر", { command: "add-line", glyph: "plus", kind: "text" })}</div>
+      ${isSale ? (catalog.length ? "" : '<p class="inline-note">سجّل فاتورة شراء أو استلام عهدة لإضافة رصيد قابل للبيع.</p>') :
+        `<details class="inline-category"${state.products.length ? "" : " open"}><summary>إضافة تصنيف جديد</summary>
+        <div>${field("اسم التصنيف الجديد", input("newProductName", { limit: 80, placeholder: "مثال: بلطي كبير" }))}
+        <button type="button" class="button button-secondary" data-save-product>حفظ التصنيف</button></div>
+        <p class="form-error" data-category-error role="alert" hidden></p></details>`}
       <div data-lines class="invoice-lines">${lineMarkup(source ? "consigned" : "owned")}</div>
       ${isIntake ? "" : `<div class="field-grid payment-fields">${field("طريقة السداد", select("mode", options(payOptions, "cash")))}
         ${field(isSale ? "المبلغ المحصّل" : "المبلغ المدفوع", amount("paid"), "partial-field")}</div>`}
       <div class="field-grid">${notes()}</div>
       <div class="form-summary" aria-live="polite"><div><span>${isIntake ? "إجمالي الوزن" : "إجمالي الفاتورة"}</span>
-      <strong data-preview="total"></strong></div>${isIntake ? "" : '<div><span>حركة الخزنة</span><strong data-preview="cash"></strong></div><div><span>المتبقي</span><strong data-preview="due"></strong></div>'}</div>`;
+      <strong data-preview="total"></strong></div>${isIntake ? "" : '<div><span>المسدد</span><strong data-preview="paid"></strong></div><div><span>المتبقي</span><strong data-preview="due"></strong></div>'}</div>`;
 
-    function bind(form) {
+    function bind(form, { saveProduct }) {
       const lines = form.querySelector("[data-lines]");
       const mode = () => form.elements.ownership?.value || "owned";
       const visibleLots = () => catalog.filter((item) => item.ownership === mode() && (!source || item.batchId === source.id));
@@ -122,7 +137,7 @@
         form.elements.paid.closest("label").hidden = !partial;
         const paid = partial ? parsePreview(A.money, form.elements.paid.value) : form.elements.mode.value === "cash" ? total : 0;
         set("total", cash(total));
-        set("cash", cash(paid));
+        set("paid", cash(paid));
         set("due", cash(Math.max(total - paid, 0)));
       }
       form.addEventListener("input", update);
@@ -143,6 +158,33 @@
         }
         update();
       });
+      if (!isSale) {
+        const category = form.elements.newProductName;
+        const error = form.querySelector("[data-category-error]");
+        function saveCategory() {
+          error.hidden = true;
+          try {
+            const result = saveProduct(category.value);
+            categoryState = result.state;
+            const controls = [...lines.querySelectorAll('[name="productId"]')];
+            const unselected = controls.find((control) => !control.value);
+            for (const control of controls) {
+              control.innerHTML = productOptions(categoryState, control === unselected ? result.product.id : control.value);
+            }
+            category.value = "";
+            if (unselected) unselected.focus();
+          } catch (failure) {
+            error.textContent = failure.message;
+            error.hidden = false;
+          }
+        }
+        form.querySelector("[data-save-product]").addEventListener("click", saveCategory);
+        category.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          saveCategory();
+        });
+      }
       update();
     }
 
@@ -188,7 +230,7 @@
       <div class="field-grid">${notes()}</div>
       <div class="form-summary" aria-live="polite"><div><span>إجمالي التخصيص</span><strong data-allocated></strong></div>
       <div><span>المقدم غير المخصص</span><strong data-unapplied></strong></div></div>`;
-    return command(receipt ? "تحصيل من تاجر" : "دفع لتاجر", receipt ? "يُضاف المبلغ الفعلي إلى الخزنة." : "يُخصم المبلغ الفعلي من الخزنة.",
+    return command(receipt ? "تحصيل من تاجر" : "دفع لتاجر", "يُسجّل المبلغ في حساب التاجر.",
       body, (next, form) => {
         const data = decode(form);
         const posted = A.payment(next, { ...data, traderId: source?.traderId || data.traderId,
@@ -233,12 +275,12 @@
       return placeholder("اختر فاتورة", A.invoices(state, [type]).filter((record) => record.traderId === traderId && A.outstanding(state, record) > 0)
         .map((record) => [record.id, `${record.ref} · ${moneyInput(A.outstanding(state, record))} ج.م`]));
     }
-    return command("مقاصة بين فاتورتين", "تسوية مبلغ من البيع والشراء لنفس التاجر دون حركة في الخزنة.",
+    return command("مقاصة بين فاتورتين", "تسوية مبلغ من البيع والشراء لنفس التاجر دون دفعة جديدة.",
       `<div class="field-grid">${field("التاجر", select("traderId", traderOptions(state), "required"), "field-full")}
         ${field("فاتورة البيع", select("saleId", openInvoices("", "sale"), "required"))}
         ${field("فاتورة الشراء", select("purchaseId", openInvoices("", "purchase"), "required"))}
         ${field("المبلغ", amount("amount"))}${notes()}</div>`,
-      (next, form) => linked(A.offset(next, decode(form)), "تمت المقاصة دون حركة في الخزنة."), {
+      (next, form) => linked(A.offset(next, decode(form)), "تمت المقاصة دون دفعة جديدة."), {
         submit: "اعتماد المقاصة", bind(form) {
           form.elements.traderId.addEventListener("change", ({ target }) => {
             form.elements.saleId.innerHTML = openInvoices(target.value, "sale");
@@ -249,7 +291,7 @@
   }
 
   function expenseForm() {
-    return command("تسجيل مصروف", "يظهر المصروف في الأرباح والخسائر عند التسجيل. تتحرك الخزنة عند الدفع الفعلي.",
+    return command("تسجيل مصروف", "يظهر المصروف في الأرباح والخسائر عند التسجيل. يُتابع المدفوع والمتبقي من سجل المصروف.",
       `<div class="field-grid">${field("وصف المصروف", input("description", { required: true, limit: 160 }), "field-full")}
       ${field("الفئة", select("category", placeholder("اختر فئة", A.expenseCategories.map((item) => [item, item])), "required"))}
       ${field("المستفيد", input("beneficiary", { limit: 100 }))}
@@ -266,12 +308,12 @@
     const due = owner ? A.batchSummary(state, record).due : A.outstanding(state, record);
     return command(owner ? "دفع مستحقات صاحب العهدة" : "سداد مصروف",
       `المتبقي ${moneyInput(due)} ج.م · ${record.ref}`,
-      `<div class="field-grid">${field("المبلغ المدفوع من الخزنة", amount("amount", { value: moneyInput(due) }), "field-full")}${notes()}</div>`,
+      `<div class="field-grid">${field("المبلغ المدفوع", amount("amount", { value: moneyInput(due) }), "field-full")}${notes()}</div>`,
       (next, form) => {
         const data = { ...decode(form), batchId: id, sourceId: id };
         if (owner) A.payOwner(next, data);
         else A.settleExpense(next, data);
-        return linked(record, "تم تسجيل السداد وتحديث الخزنة.");
+        return linked(record, "تم تسجيل السداد وتحديث المتبقي.");
       }, { submit: "اعتماد السداد" });
   }
 
@@ -292,27 +334,27 @@
   }
 
   function treasuryForm() {
-    return command("حركة خزنة", "إيداع لرأس المال أو مسحوب شخصي.",
-      `<div class="field-grid">${field("الحركة", select("type", options([["deposit", "إيداع رأس مال"], ["withdrawal", "مسحوب شخصي"]], "deposit")))}
+    return command("حركة الدرج", "سجّل إدخال أو إخراج النقد يدويًا.",
+      `<div class="field-grid">${field("الحركة", select("type", options([["deposit", "إيداع نقدي"], ["withdrawal", "سحب نقدي"]], "deposit")))}
       ${field("المبلغ النقدي", amount("amount"))}${notes("سبب الحركة")}</div>`,
       (next, form) => {
         A.treasury(next, decode(form));
-        return { href: "#treasury", message: "تم تسجيل حركة الخزنة." };
+        return { href: "#treasury", message: "تم تسجيل حركة الدرج." };
       });
   }
 
   function closeForm(state) {
     const day = A.currentDay(state);
     const expected = A.cashBalance(state);
-    return command("اعتماد إقفال اليوم", `بعد الإقفال يُرحّل الرصيد الفعلي لليوم التالي · ${date(day.date)}`,
+    return command("اعتماد إقفال الدرج", `بعد الإقفال يُرحّل الرصيد الفعلي لجلسة الدرج التالية · ${date(day.date)}`,
       `<div class="field-grid">${field("النقد الفعلي بعد العد", amount("counted"), "field-full")}
       ${field("سبب الفرق عند وجوده", input("reason", { limit: 400 }), "field-full")}</div>
       <div class="form-summary" aria-live="polite"><div><span>الرصيد المتوقع</span><strong>${cash(expected)}</strong></div>
       <div><span>الفرق</span><strong data-variance>—</strong></div></div>`,
       (next, form) => {
         A.closeDay(next, decode(form));
-        return { href: "#closing", message: "تم إقفال اليوم واعتماد الرصيد الفعلي." };
-      }, { submit: "تأكيد وإقفال اليوم", bind(form) {
+        return { href: "#closing", message: "تم إقفال الدرج واعتماد الرصيد الفعلي." };
+      }, { submit: "تأكيد وإقفال الدرج", bind(form) {
         form.elements.counted.addEventListener("input", ({ target }) => {
           const output = form.querySelector("[data-variance]");
           try { output.innerHTML = target.value ? cash(A.money(target.value) - expected) : "—"; }
@@ -323,33 +365,35 @@
 
   function openForm(state) {
     const day = A.currentDay(state);
-    const nextDate = A.shiftDate(day.date, 1);
-    return command("فتح يوم عمل جديد", "يُستخدم رصيد الإقفال المعتمد كرصيد افتتاح اليوم الجديد.",
-      `<div class="field-grid">${field("تاريخ يوم العمل", `<input type="date" name="date" value="${nextDate}" min="${nextDate}" required>`, "field-full")}</div>
-      <div class="form-summary"><div><span>رصيد الافتتاح المرحّل</span><strong>${cash(day.closing.counted)}</strong></div></div>`,
+    const min = day ? A.shiftDate(day.date, 1) : "";
+    const nextDate = [A.cairoDate(), min].sort().at(-1);
+    return command("فتح الدرج", day ? "يُرحّل الرصيد المعتمد من جلسة الدرج السابقة." : "أدخل النقد الموجود في الدرج عند بداية التسجيل.",
+      `<div class="field-grid">${field("تاريخ جلسة الدرج", `<input type="date" name="date" value="${nextDate}" min="${min}" required>`, "field-full")}
+      ${day ? "" : field("رصيد الافتتاح", amount("opening", { value: "0.00" }), "field-full")}</div>
+      ${day ? `<div class="form-summary"><div><span>رصيد الافتتاح المرحّل</span><strong>${cash(day.closing.counted)}</strong></div></div>` : ""}`,
       (next, form) => {
         A.openDay(next, decode(form));
-        return { href: "#dashboard", message: "تم فتح يوم عمل جديد وترحيل رصيد الخزنة." };
-      }, { submit: "فتح اليوم" });
+        return { href: "#treasury", message: "تم فتح الدرج." };
+      }, { submit: "تأكيد فتح الدرج" });
   }
 
   function demo() {
-    return { html: shell("النسخة التجريبية", "جرّب تسجيل العمليات باستخدام البيانات الافتراضية.",
-      `<div class="dialog-body demo-info"><p>البيانات محفوظة محليًا في هذا المتصفح. استخدم بيانات افتراضية أثناء التجربة.</p>
+    return { html: shell("البيانات المحلية", "ابدأ بإضافة التجار وتصنيفات البضاعة.",
+      `<div class="dialog-body demo-info"><p>مساحة العمل تبدأ فارغة، وما تسجّله يُحفظ محليًا في هذا المتصفح.</p>
        <h3>قواعد التجربة</h3><ul>
        <li>العمولة الافتراضية ${A.policy.commissionBasisPoints / 100}% وقابلة للتعديل لكل عهدة. تُحتسب عند البيع بعد خصم الفاتورة وقبل المصروفات. سداد المالك منفصل عن تحصيل المشتري.</li>
        <li>تكلفة المخزون المملوك من الدفعة المختارة. تُسجّل الكميات بدقة ثلاثة منازل والمبالغ حتى القرش.</li>
-       <li>تخصيص الفواتير يدوي. الخزنة نقدية واحدة والمصروفات المسجلة مصروفات تشغيل.</li>
-       <li>تُسجّل تعديلات النقص والرد للمالك من الدفعة الأصلية. فرق العد يُسجّل كتسوية خزنة مستقلة عن الربح التشغيلي.</li>
+       <li>تخصيص السداد للفواتير يدوي. حركة الدرج تُسجّل من شاشة الدرج فقط.</li>
+       <li>تُسجّل تعديلات النقص والرد للمالك من الدفعة الأصلية. فرق العد يُسجّل كتسوية للدرج.</li>
        </ul><p>قواعد التشغيل والحسابات النهائية تنتظر مراجعة العميل.</p></div>`,
-      `<div class="dialog-actions">${button("إعادة البيانات التجريبية", { command: "reset", glyph: "reset", kind: "danger" })}
+      `<div class="dialog-actions">${button("مسح البيانات المحلية", { command: "reset", glyph: "reset", kind: "danger" })}
       ${button("رجوع", { command: "dismiss" })}</div>`) };
   }
 
   function reset() {
-    return command("إعادة البيانات التجريبية", "سيُستبدل كل ما أضفته في هذا المتصفح بالبيانات الأصلية للعرض.",
-      '<p class="reset-warning">يمكنك متابعة التجربة من البداية بعد التأكيد.</p>', () => ({ reset: true }),
-      { submit: "تأكيد إعادة البيانات", danger: true });
+    return command("مسح البيانات المحلية", "سيُحذف كل ما سجلته في مساحة العمل على هذا المتصفح.",
+      '<p class="reset-warning">بعد التأكيد ستبدأ بمساحة فارغة. لا يمكن التراجع عن المسح.</p>', () => ({ reset: true }),
+      { submit: "تأكيد المسح", danger: true });
   }
 
   function search(state) {
@@ -383,6 +427,7 @@
       if (cmd === "reset") return reset();
       if (cmd === "search") return search(state);
       if (cmd === "trader") return traderForm(state, id);
+      if (cmd === "product") return productForm();
       if (["sale", "purchase", "consignment"].includes(cmd)) return invoiceForm(state, cmd);
       if (cmd === "commission-sale") return invoiceForm(state, "sale", id);
       if (["collection", "payment", "collection-invoice", "payment-invoice"].includes(cmd)) return paymentForm(state, cmd, id);

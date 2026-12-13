@@ -216,6 +216,22 @@ select:disabled, input:disabled { opacity: 1; color: var(--muted); background: #
 .details-strip > div { display: grid; gap: 4px; align-content: start; justify-items: start; min-width: 0; }
 .details-strip > div > span:first-child { color: var(--muted); font-size: 11px; }
 .details-strip strong { overflow-wrap: anywhere; }
+.trader-invoices { display: grid; gap: 8px; padding: 0 16px 16px; }
+.trader-invoice { border: 1px solid var(--line); border-radius: 9px; }
+.trader-invoice summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 13px; padding: 10px 12px; cursor: pointer; }
+.trader-invoice summary::before { content: "+"; color: var(--primary); font-size: 18px; line-height: 1; }
+.trader-invoice[open] summary::before { content: "−"; }
+.trader-invoice summary > span:first-of-type { flex: 1 1 130px; }
+.trader-invoice summary small { display: block; color: var(--muted); font-size: 11px; }
+.trader-invoice-content { border-top: 1px solid var(--line); padding: 10px 12px; }
+.trader-invoice-content h3 { margin: 10px 0 5px; font-size: 13px; }
+.trader-invoice-totals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 9px; font-size: 12px; }
+.trader-invoice-totals > span:not(.pill) { color: var(--muted); }
+.trader-invoice-totals strong { color: var(--ink); }
+.inline-category { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin-block: 5px 9px; }
+.inline-category summary { color: var(--primary-dark); font-size: 12px; font-weight: 700; cursor: pointer; }
+.inline-category > div { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 7px; }
+.inline-category .field { flex: 1 1 130px; }
 .notice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 16px; padding: 12px 14px; color: #235a53; background: #e7f3ef; border: 1px solid #cbe4db; border-radius: 12px; }
 .notice p { font-size: 12px; }
 .notice .pill { margin-inline-start: auto; }

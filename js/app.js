@@ -15,9 +15,10 @@
   const views = {
     dashboard: ERP.overview.dashboard, traders: ERP.tradeViews.traders, sales: ERP.tradeViews.trade,
     purchases: ERP.tradeViews.trade, commissions: ERP.tradeViews.commissions, inventory: ERP.tradeViews.inventory,
+    products: ERP.tradeViews.products,
     ...ERP.financeViews,
   };
-  const unrestricted = new Set(["demo", "reset", "search", "trader"]);
+  const drawerCommands = new Set(["treasury", "close-day", "open-day"]);
   let snapshot;
   let loadError;
   let toastTimer;
@@ -45,20 +46,20 @@
     topbar.innerHTML = U.topbar(info);
     if (!snapshot) {
       main.innerHTML = U.heading("تعذّر تحميل البيانات المحلية") + U.panel("النسخة التجريبية",
-        U.empty("البيانات غير متاحة", "حدّث الصفحة إذا كان المتصفح يمنع التخزين. لإعادة إنشاء بيانات العرض، استخدم زر إعادة البيانات.",
-          U.button("إعادة البيانات التجريبية", { command: "reset", glyph: "reset" }), "info"));
+        U.empty("البيانات غير متاحة", "حدّث الصفحة إذا كان المتصفح يمنع التخزين. للبدء من مساحة فارغة، استخدم زر مسح البيانات.",
+          U.button("مسح البيانات المحلية", { command: "reset", glyph: "reset" }), "info"));
       return;
     }
     const state = snapshot.state;
     const day = A.currentDay(state);
     try {
       main.innerHTML = views[current.page]({
-        ...current, state, filters: filters.get(current.page) || {}, day, locked: !!day.closing,
+        ...current, state, filters: filters.get(current.page) || {}, day,
       });
     } catch (error) {
       console.error("Unable to render demo data", error);
       main.innerHTML = U.heading("تعذّر عرض البيانات") + U.panel("النسخة التجريبية", U.empty(
-        "تعذّر فتح هذه الصفحة", "ارجع إلى لوحة التحكم أو أعد البيانات التجريبية إذا تكرر الخطأ.",
+        "تعذّر فتح هذه الصفحة", "ارجع إلى لوحة التحكم وأعد المحاولة.",
         U.button("لوحة التحكم", { href: "#dashboard" }), "info"));
     }
   }
@@ -76,16 +77,27 @@
     else render();
   }
 
+  function saveProduct(name) {
+    const next = structuredClone(snapshot.state);
+    const product = A.addProduct(next, { name });
+    snapshot = store.save(next, snapshot.raw);
+    render();
+    return { product, state: snapshot.state };
+  }
+
   function openCommand(cmd, id) {
     const state = snapshot?.state;
     const day = state ? A.currentDay(state) : null;
     if (!state && !["demo", "reset"].includes(cmd)) {
-      announce(loadError?.message?.includes("إصدار") ? loadError.message : "استعد بيانات العرض أولًا.", true);
+      announce(loadError?.message?.includes("إصدار") ? loadError.message : "تحقق من التخزين المحلي أولًا.", true);
       return;
     }
-    if (!unrestricted.has(cmd) && (cmd === "open-day" ? !day?.closing : day?.closing)) {
-      announce(cmd === "open-day" ? "يوجد يوم عمل مفتوح بالفعل." : "اليوم مغلق. افتح يومًا جديدًا لتسجيل الحركات.", true);
-      return;
+    if (drawerCommands.has(cmd)) {
+      const drawerOpen = day && !day.closing;
+      if (cmd === "open-day" ? drawerOpen : !drawerOpen) {
+        announce(drawerOpen ? "الدرج مفتوح بالفعل." : "افتح الدرج لتسجيل الحركة.", true);
+        return;
+      }
     }
     let definition;
     try {
@@ -101,7 +113,7 @@
     dialog.classList.toggle("dialog-expanded", !!dialog.querySelector(".dialog-wide"));
     if (!dialog.open) dialog.showModal();
     if (form) {
-      definition.bind?.(form);
+      definition.bind?.(form, { saveProduct });
       form.addEventListener("submit", (event) => submitCommand(event, definition));
       const first = form.querySelector('input:not([disabled]), select:not([disabled]), textarea') ||
         form.querySelector('[data-command="dismiss"]');
@@ -126,11 +138,11 @@
         filters.clear();
       } else {
         snapshot = store.save(next, snapshot.raw);
-        if (result.href === "#dashboard" || result.href === "#treasury") filters.delete(result.href.slice(1));
+        if (["#dashboard", "#treasury", "#products"].includes(result.href)) filters.delete(result.href.slice(1));
       }
       dialog.close();
       go(result.reset ? "#dashboard" : result.href);
-      announce(result.reset ? "تمت استعادة البيانات التجريبية." : result.message);
+      announce(result.reset ? "تم مسح البيانات المحلية." : result.message);
     } catch (failure) {
       error.textContent = failure instanceof DOMException && ["QuotaExceededError", "SecurityError"].includes(failure.name)
         ? "تعذّر حفظ البيانات محليًا. تأكد أن التخزين متاح في إعدادات المتصفح."

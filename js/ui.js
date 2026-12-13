@@ -41,12 +41,13 @@
     ["نظرة عامة", [["dashboard", "لوحة التحكم", "dashboard"]]],
     ["العمليات", [
       ["traders", "التجار", "users"], ["sales", "المبيعات", "bag"], ["purchases", "المشتريات", "cart"],
-      ["commissions", "العمولات", "percent"], ["inventory", "المخزون", "box"],
+      ["commissions", "العمولات", "percent"], ["products", "التصنيفات", "fish"], ["inventory", "المخزون", "box"],
     ]],
     ["المالية", [
       ["expenses", "المصروفات", "receipt"], ["accounts", "الحسابات", "accounts"],
-      ["treasury", "الخزنة", "wallet"], ["closing", "الإقفال اليومي", "calendar"], ["reports", "التقارير", "chart"],
+      ["reports", "التقارير", "chart"],
     ]],
+    ["الدرج النقدي", [["treasury", "الدرج", "wallet"], ["closing", "إقفال الدرج", "calendar"]]],
   ];
   const pages = Object.fromEntries(sections.flatMap(([, rows]) => rows.map(([id, title, glyph]) => [id, { title, glyph }])));
   const statusText = { paid: "مسددة", partial: "مسددة جزئيًا", unpaid: "غير مسددة" };
@@ -76,7 +77,7 @@
   const pill = (label, tone = "neutral") => `<span class="pill ${tone}"><span class="pill-dot"></span>${escape(label)}</span>`;
   const status = (key) => pill(statusText[key], { paid: "green", partial: "amber", unpaid: "red" }[key]);
   const ownership = (value) => pill(value === "owned" ? "مملوك" : "عهدة عمولة", value === "owned" ? "blue" : "amber");
-  const dayStatus = (day) => day?.closing ? pill("اليوم مغلق", "amber") : pill("اليوم مفتوح", "green");
+  const dayStatus = (day) => !day || day.closing ? pill("الدرج مغلق", "amber") : pill("الدرج مفتوح", "green");
 
   function button(label, { command, id, glyph, kind = "secondary", href, disabled, aria } = {}) {
     const content = `${glyph ? icon(glyph, 17) : ""}${label ? `<span>${escape(label)}</span>` : ""}`;
@@ -152,7 +153,7 @@
       ${icon(glyph, 19)}<span>${title}</span></a>`).join("")}</div>`).join("");
     return `<a href="#dashboard" class="brand"><span class="brand-icon">${icon("fish", 27)}</span><span><strong>تجارة الأسماك</strong><small>إدارة العمليات والحسابات</small></span></a>
       <nav class="nav-list" aria-label="أقسام النظام">${menu}</nav>
-      <div class="nav-footer"><button class="demo-button" type="button" data-command="demo">${icon("info", 17)}<span>بيانات النسخة التجريبية</span></button></div>`;
+      <div class="nav-footer"><button class="demo-button" type="button" data-command="demo">${icon("info", 17)}<span>البيانات المحلية</span></button></div>`;
   }
 
   function topbar(page) {
