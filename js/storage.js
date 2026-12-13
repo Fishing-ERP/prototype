@@ -3,18 +3,7 @@
 
   const ERP = globalThis.FishingERP;
   const A = ERP.accounting;
-  const KEY = 'fishing-mini-erp.demo.v1';
-
-  function isOriginalDemo(state, raw) {
-    if (state.traders?.length !== 6 || state.products?.length !== 6 ||
-        state.days?.length !== 7 || state.entries?.length !== 46) return false;
-    // Fingerprint the unedited v1 fixture with calendar dates normalized.
-    let hash = 0xcbf29ce484222325n;
-    for (const character of raw.replace(/\d{4}-\d{2}-\d{2}/g, 'YYYY-MM-DD')) {
-      hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0))) * 0x100000001b3n);
-    }
-    return hash === 0x6f63a3964d3504c8n;
-  }
+  const KEY = 'fishing-mini-erp.workspace';
 
   function assert(test, message = 'البيانات المحلية غير صالحة.') {
     if (!test) throw new Error(message);
@@ -36,8 +25,6 @@
     const products = indexed(state.products);
     const days = indexed(state.days);
     const entries = indexed(state.entries);
-    const legacyCount = state.legacyEntryCount ?? 0;
-    assert(Number.isSafeInteger(legacyCount) && legacyCount >= 0 && legacyCount <= entries.size);
     for (const trader of traders.values()) {
       assert(
         /^trader-[1-9]\d*$/.test(trader.id) &&
@@ -90,11 +77,10 @@
     for (const [index, record] of state.entries.entries()) {
       const day = days.get(record.dayId);
       const drawerEntry = A.drawerTypes.has(record.type);
-      const historicalEntry = index < legacyCount;
       assert(
         record.id === `op-${index + 1}` &&
           A.validDate(record.date) &&
-          ((drawerEntry || historicalEntry) ? day?.date === record.date : record.dayId === null)
+          (drawerEntry ? day?.date === record.date : record.dayId === null)
       );
       assert(
         Object.hasOwn(A.types, record.type) &&
@@ -108,7 +94,7 @@
         record.journal.every(
           (line) =>
             A.accounts.has(line.account) &&
-            (line.account !== 'cash' || drawerEntry || historicalEntry) &&
+            (line.account !== 'cash' || drawerEntry) &&
             Number.isSafeInteger(line.amount) &&
             (!line.traderId || traders.has(line.traderId))
         ) && A.sum(record.journal, (line) => line.amount) === 0
@@ -210,10 +196,7 @@
   function load(storage = localStorage) {
     const raw = storage.getItem(KEY);
     if (raw === null) return reset(storage);
-    const state = JSON.parse(raw);
-    if (state?.version !== 1) return { state: validate(state), raw };
-    if (isOriginalDemo(state, raw)) return reset(storage);
-    return save({ ...state, version: A.VERSION, legacyEntryCount: state.entries.length }, raw, storage);
+    return { state: validate(JSON.parse(raw)), raw };
   }
 
   function save(state, previous, storage = localStorage) {

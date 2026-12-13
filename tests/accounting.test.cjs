@@ -169,22 +169,28 @@ test("multiple user-defined classifications survive purchase and sale without op
   storage.validate(state);
 });
 
-test("migration preserves a previously recorded transaction and isolates new payments", () => {
-  const { state, buyer } = business();
-  const invoice = buy(state, buyer, "partial", "20");
-  const drawer = A.currentDay(state);
-  const legacy = { ...state, version: 1 };
-  for (const record of legacy.entries) {
-    Object.assign(record, { dayId: drawer.id, date: drawer.date });
-    for (const line of record.journal) if (line.account === "outsideDrawer") line.account = "cash";
+test("old workspaces with demo data are ignored while new user entries persist", () => {
+  const legacyKey = "fishing-mini-erp.demo.v1";
+  for (const version of [1, A.VERSION]) {
+    const { state, buyer } = business();
+    buy(state, buyer, "partial", "20");
+    const legacy = JSON.stringify({ ...state, version });
+    const data = new Map([[legacyKey, legacy]]);
+    const adapter = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+
+    const first = storage.load(adapter);
+    assert.deepEqual(first.state, A.create());
+    assert.equal(A.cashBalance(first.state), 0);
+
+    const next = structuredClone(first.state);
+    const product = A.addProduct(next, { name: "بوري وسط" });
+    A.openDay(next, { date: DATE, opening: "25" });
+    storage.save(next, first.raw, adapter);
+
+    const reloaded = storage.load(adapter).state;
+    assert.deepEqual(reloaded.products, [product]);
+    assert.equal(A.cashBalance(reloaded), 2500);
+    assert.deepEqual(storage.reset(adapter).state, A.create());
+    assert.equal(data.get(legacyKey), legacy);
   }
-  let raw = JSON.stringify(legacy);
-  const adapter = { getItem: () => raw, setItem: (_, next) => { raw = next; } };
-  const { state: next } = storage.load(adapter);
-  assert.equal(A.cashBalance(next), 498_000);
-  A.payment(next, { type: "payment", traderId: buyer, amount: "10",
-    allocations: [{ targetId: invoice.id, amount: "10" }] });
-  assert.equal(A.outstanding(next, invoice), 47_000);
-  assert.equal(A.cashBalance(next), 498_000);
-  storage.validate(next);
 });
