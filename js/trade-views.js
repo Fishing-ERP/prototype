@@ -50,7 +50,8 @@
       button("إضافة تاجر", { command: "trader", glyph: "plus", kind: "primary" }))}
       ${panel("دليل التجار", searchFilter("ابحث بالاسم أو الهاتف", filters) +
         table(["التاجر", "الهاتف", "مستحقات عند التاجر", "مستحقات للتاجر", "صافي الحساب", "الإجراء"], rows,
-          empty("لا توجد نتائج", "جرّب اسمًا آخر أو أضف تاجرًا.", button("إضافة تاجر", { command: "trader", kind: "primary", glyph: "plus" }))),
+          empty(state.traders.length ? "لا توجد نتائج مطابقة" : "لا يوجد تجار مسجلون",
+            state.traders.length ? "جرّب البحث باسم آخر." : "أضف أول تاجر لبدء التسجيل.", "", "users")),
         { subtitle: `${state.traders.length} تجار مسجلون` })}`;
   }
 

@@ -31,6 +31,9 @@
       const key = A.shiftDate(today, index - 6);
       return { date: key, ...A.totals(state.entries.filter((item) => item.date === key)) };
     });
+    if (week.every((item) => item.sales === 0 && item.purchases === 0)) {
+      return empty("لا توجد حركة بيع أو شراء", "يظهر الرسم بعد تسجيل أول فاتورة خلال آخر ٧ أيام.", "", "chart");
+    }
     const max = Math.max(400_000, Math.ceil(Math.max(...week.flatMap((item) => [item.sales, item.purchases])) / 400_000) * 400_000);
     return `<div class="chart-key"><span><i class="legend-sales"></i> المبيعات</span><span><i class="legend-purchases"></i> المشتريات</span></div>
       <div class="chart" aria-label="المبيعات والمشتريات لآخر سبعة أيام">
